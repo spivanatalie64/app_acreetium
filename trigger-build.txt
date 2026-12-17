@@ -3,11 +3,18 @@
 # increase the following counter for just triggering a build with default options.
 # (alternatively go into the actions tab select the build.yaml and simply start a build with the following settings)
 # (this counter is no version id/number, it is just.. a counter to have smth to commit)
-trigger=64
+trigger=65
+
+# LTS PIN (2026-12-16, Natalie's direction -- see LTS.md in this repo):
+# Chromium builds track the LTS channel, NOT latest Stable.
+# LTS milestone M150, branch 7871; serving LTS release 150.0.7871.290.
+# The Vanadium patch layer's last release on the LTS branch is
+# 150.0.7871.124.0, so that is the pin the patch stack can actually
+# build today. Rebasing the patch layers to .290 is a separate task.
 
 # overwrite Vanadium version to be used. if unset or empty the latest available will be used
 # must be a valid tag (e.g. "132.0.6834.79.1") from https://github.com/GrapheneOS/Vanadium/tags but usually taken from the latest announced tag on https://grapheneos.org/releases
-export vanadium_version="149.0.7827.22.0"
+export vanadium_version="150.0.7871.124.0"
 
 # a space separated list of build targets. defaults to "system_webview_apk".
 # available targets are: system_webview_apk chrome_public_apk vanadium_config_apk
@@ -15,16 +22,17 @@ export vanadium_version="149.0.7827.22.0"
 #export build_targets="chrome_public_apk"
 export build_targets="chrome_public_apk system_webview_apk"
 
+
 # by default the out/ directory will not be removed.
 # if you want a clean build set this to 1
 export clean=1
 #export clean=0
 
+
 # RESET + SYNC sources + APPLY patches?
 # usually should be set to 1 when clean=1
 export gsync=1
 #export gsync=0
-
 
 
 
@@ -45,6 +53,7 @@ NINJA_ARGS="--quiet"
 # - https://github.com/uazo/cromite/blob/master/build/patches/Add-setting-to-clear-data-on-exit.patch
 #
 ######################################################################################################
+
 
 
 ######################################################################################################

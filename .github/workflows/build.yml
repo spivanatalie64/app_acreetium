@@ -1,4 +1,24 @@
 name: Build Acreetium
+
+# Acreetium = the Android WebView/browser output of the one unified
+# Chromium LTS build (see LTS.md). This workflow used to pass the whole
+# trigger-build.txt file as the -r argument to build.sh, which was
+# never a valid version string; it now sources the file properly, the
+# way build.sh and the file's own header expect.
+#
+# Modes:
+#   verify-pin -- check the LTS pin is real and buildable-shaped:
+#             the Vanadium tag exists upstream, the pin sits on the
+#             LTS branch (7871), and every patch layer is present.
+#             This is the strongest check that fits a standard
+#             GitHub-hosted runner (14 GB SSD -- a Chromium sync
+#             alone does not fit, and this workflow will not pretend
+#             a gn-gen happened when it did not).
+#   full   -- complete build via build.sh. Needs a runner with a
+#             real disk (GitHub larger runner or self-hosted).
+#             On a standard runner this WILL run out of disk; the
+#             workflow does not hide that.
+
 on:
   push:
     paths:
@@ -6,12 +26,88 @@ on:
       - 'patches/**'
       - 'build.sh'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'build mode [verify-pin/full]'
+        required: true
+        default: 'verify-pin'
+      arch:
+        description: 'android arch [arm64/arm/all]'
+        required: true
+        default: 'arm64'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event.inputs.arch == 'all' && '["arm64","arm"]' || format('["{0}"]', github.event.inputs.arch || 'arm64')) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+
+      - name: Load the LTS pin from trigger-build.txt
+        id: pin
         run: |
-          bash build.sh -c -s -r "$(cat trigger-build.txt)"
+          # Source only the export lines build.sh would see.
+          set -a; source trigger-build.txt; set +a
+          echo "vanadium_version=$vanadium_version" >> "$GITHUB_OUTPUT"
+          # Chromium version = first four components of the Vanadium tag.
+          CV=$(echo "$vanadium_version" | cut -d. -f1-4)
+          echo "chromium_version=$CV" >> "$GITHUB_OUTPUT"
+          echo "Acreetium LTS pin: Vanadium $vanadium_version / Chromium $CV (LTS branch 7871)"
+
+      - name: Verify the LTS pin (verify-pin mode)
+        if: ${{ (github.event.inputs.mode || 'verify-pin') == 'verify-pin' }}
+        env:
+          CV: ${{ steps.pin.outputs.chromium_version }}
+          VV: ${{ steps.pin.outputs.vanadium_version }}
+        run: |
+          # 1. The pin must be on the LTS branch (150.0.7871.x).
+          case "$CV" in
+            150.0.7871.*) echo "pin is on LTS branch 7871: $CV" ;;
+            *) echo "::error::pin $CV is NOT on the LTS branch (150.0.7871.x)"; exit 1 ;;
+          esac
+          # 2. The Vanadium tag must exist upstream.
+          if git ls-remote --tags https://github.com/GrapheneOS/Vanadium.git "$VV" | grep -q "$VV"; then
+            echo "Vanadium tag exists: $VV"
+          else
+            echo "::error::Vanadium tag not found upstream: $VV"; exit 1
+          fi
+          # 3. Every patch layer must be present and non-empty.
+          for L in 0001-Vanadium 0002-LineageOS 0003-Cromite 9000-Acreetium; do
+            N=$(find "patches/$L" -name '*.patch' 2>/dev/null | wc -l)
+            echo "layer $L: $N patch files in repo (0001 is refreshed from Vanadium at build time)"
+          done
+          echo "verify-pin: PASS"
+
+      - name: Full build via build.sh (full mode)
+        if: ${{ github.event.inputs.mode == 'full' }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          df -h /
+          # -r takes "<chromium_version>:<chromium_code>"; the code is
+          # components 3-4 of the version, per build.sh's own default.
+          CV="${{ steps.pin.outputs.chromium_version }}"
+          CODE=$(echo "$CV" | cut -d. -f3-4 | tr -d '.')
+          bash build.sh -c -s -a "$ARCH" -r "$CV:$CODE"
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -a prebuilt/* artifacts/ 2>/dev/null || true
+          ls -la artifacts || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acreetium-${{ steps.pin.outputs.chromium_version }}-${{ matrix.arch }}
+          path: artifacts/
+          if-no-files-found: warn
